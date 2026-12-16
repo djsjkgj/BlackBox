@@ -47,8 +47,12 @@ public class BUserManager extends BlackManager<IBUserManagerService> {
     }
 
     public List<BUserInfo> getUsers() {
+        IBUserManagerService service = getService();
+        if (service == null) {
+            return Collections.emptyList();
+        }
         try {
-            return getService().getUsers();
+            return service.getUsers();
         } catch (RemoteException e) {
             e.printStackTrace();
         }

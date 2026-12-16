@@ -348,15 +348,23 @@ public class BlackBoxCore extends ClientConfiguration {
 
     public IBinder getService(String name) {
         IBinder binder = mServices.get(name);
-        if (binder != null && binder.isBinderAlive()) {
+        if (binder != null && binder.isBinderAlive() && binder.pingBinder()) {
             return binder;
         }
+        // Frozen :black process: ping fails but the binder object is still "alive".
+        // A provider call goes through system_server, which thaws the process.
+        mServices.remove(name);
         Bundle bundle = new Bundle();
         bundle.putString("_B_|_server_name_", name);
         Bundle vm = ProviderCall.callSafely(ProxyManifest.getBindProvider(), "VM", null, bundle);
+        if (vm == null) {
+            return null;
+        }
         binder = BundleCompat.getBinder(vm, "_B_|_server_");
         Slog.d(TAG, "getService: " + name + ", " + binder);
-        mServices.put(name, binder);
+        if (binder != null) {
+            mServices.put(name, binder);
+        }
         return binder;
     }
 

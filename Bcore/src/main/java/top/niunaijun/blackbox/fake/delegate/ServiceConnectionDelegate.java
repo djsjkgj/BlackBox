@@ -1,9 +1,11 @@
 package top.niunaijun.blackbox.fake.delegate;
 
+import android.app.IBinderSession;
 import android.app.IServiceConnection;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.os.IBinder;
+import android.os.Parcel;
 import android.os.RemoteException;
 
 import java.util.HashMap;
@@ -65,6 +67,26 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
             BRIServiceConnectionO.get(mConn).connected(mComponentName, service, dead);
         } else {
             mConn.connected(name, service);
+        }
+    }
+
+    // Android 17: framework Stub.onTransact calls this 4-arg form. The 3-arg method is gone.
+    public void connected(ComponentName name, IBinder service, IBinderSession session, boolean dead) throws RemoteException {
+        Parcel data = Parcel.obtain();
+        try {
+            data.writeInterfaceToken("android.app.IServiceConnection");
+            if (mComponentName != null) {
+                data.writeInt(1);
+                mComponentName.writeToParcel(data, 0);
+            } else {
+                data.writeInt(0);
+            }
+            data.writeStrongBinder(service);
+            data.writeStrongBinder(session != null ? session.asBinder() : null);
+            data.writeInt(dead ? 1 : 0);
+            mConn.asBinder().transact(IBinder.FIRST_CALL_TRANSACTION, data, null, IBinder.FLAG_ONEWAY);
+        } finally {
+            data.recycle();
         }
     }
 }
