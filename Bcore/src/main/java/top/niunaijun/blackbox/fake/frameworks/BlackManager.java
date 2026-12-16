@@ -19,12 +19,18 @@ public abstract class BlackManager<Service extends IInterface> {
     protected abstract String getServiceName();
 
     public Service getService() {
-        if (mService != null && mService.asBinder().pingBinder() && mService.asBinder().isBinderAlive()) {
+        // pingBinder() is false while the :black process is frozen (Android 17 returns
+        // BR_FROZEN_REPLY). isBinderAlive() stays true, so only checking that loops forever.
+        if (mService != null && mService.asBinder().pingBinder()) {
             return mService;
         }
+        mService = null;
         try {
             mService = Reflector.on(getTClass().getName() + "$Stub").method("asInterface", IBinder.class)
                     .call(BlackBoxCore.get().getService(getServiceName()));
+            if (mService == null) {
+                return null;
+            }
             mService.asBinder().linkToDeath(new IBinder.DeathRecipient() {
                 @Override
                 public void binderDied() {
@@ -32,7 +38,7 @@ public abstract class BlackManager<Service extends IInterface> {
                     mService = null;
                 }
             }, 0);
-            return getService();
+            return mService;
         } catch (Throwable e) {
             e.printStackTrace();
             return null;
