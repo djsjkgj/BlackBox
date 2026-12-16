@@ -11,7 +11,6 @@ import android.os.Message;
 import androidx.annotation.NonNull;
 
 import java.lang.reflect.Proxy;
-import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import black.android.app.ActivityThreadActivityClientRecordContext;
@@ -23,7 +22,6 @@ import black.android.app.BRActivityThreadActivityClientRecord;
 import black.android.app.BRActivityThreadCreateServiceData;
 import black.android.app.BRActivityThreadH;
 import black.android.app.BRIActivityManager;
-import black.android.app.servertransaction.BRClientTransaction;
 import black.android.app.servertransaction.BRLaunchActivityItem;
 import black.android.app.servertransaction.LaunchActivityItemContext;
 import black.android.os.BRHandler;
@@ -34,6 +32,7 @@ import top.niunaijun.blackbox.proxy.ProxyManifest;
 import top.niunaijun.blackbox.proxy.record.ProxyActivityRecord;
 import top.niunaijun.blackbox.utils.Slog;
 import top.niunaijun.blackbox.utils.compat.BuildCompat;
+import top.niunaijun.blackbox.utils.compat.ClientTransactionCompat;
 
 
 /**
@@ -79,7 +78,7 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
             try {
                 if (BuildCompat.isPie()) {
                     if (msg.what == BRActivityThreadH.get().EXECUTE_TRANSACTION()) {
-                        if (handleLaunchActivity(msg.obj)) {
+                        if (handleLaunchActivities(msg.obj)) {
                             getH().sendMessageAtFrontOfQueue(Message.obtain(msg));
                             return true;
                         }
@@ -106,31 +105,23 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
         return false;
     }
 
-    private Object getLaunchActivityItem(Object clientTransaction) {
-        List<Object> mActivityCallbacks = BRClientTransaction.get(clientTransaction).mActivityCallbacks();
-        // mActivityCallbacks is lazily initialized on newer Android versions and is
-        // null for transactions that only carry a lifecycle state request (e.g. pause/resume).
-        if (mActivityCallbacks == null) {
-            return null;
-        }
-
-        for (Object obj : mActivityCallbacks) {
-            if (BRLaunchActivityItem.getRealClass().getName().equals(obj.getClass().getCanonicalName())) {
-                return obj;
+    private boolean handleLaunchActivities(Object transaction) {
+        for (Object item : ClientTransactionCompat.getTransactionItems(transaction)) {
+            if (item != null && "android.app.servertransaction.LaunchActivityItem".equals(item.getClass().getName())) {
+                if (handleLaunchActivity(transaction, item)) {
+                    // Binding needs one more handler pass; do not execute the transaction yet.
+                    return true;
+                }
             }
         }
-        return null;
+        return false;
     }
 
     private boolean handleLaunchActivity(Object client) {
-        Object r;
-        if (BuildCompat.isPie()) {
-            // ClientTransaction
-            r = getLaunchActivityItem(client);
-        } else {
-            // ActivityClientRecord
-            r = client;
-        }
+        return handleLaunchActivity(client, client);
+    }
+
+    private boolean handleLaunchActivity(Object client, Object r) {
         if (r == null)
             return false;
 
@@ -138,7 +129,8 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
         IBinder token;
         if (BuildCompat.isPie()) {
             intent = BRLaunchActivityItem.get(r).mIntent();
-            token = BRClientTransaction.get(client).mActivityToken();
+            Object activityToken = ClientTransactionCompat.getActivityToken(client, r);
+            token = activityToken instanceof IBinder ? (IBinder) activityToken : null;
         } else {
             ActivityThreadActivityClientRecordContext clientRecordContext = BRActivityThreadActivityClientRecord.get(r);
             intent = clientRecordContext.intent();
@@ -151,6 +143,10 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
         ProxyActivityRecord stubRecord = ProxyActivityRecord.create(intent);
         ActivityInfo activityInfo = stubRecord.mActivityInfo;
         if (activityInfo != null) {
+            if (token == null) {
+                throw new IllegalStateException("Missing activity token for " + activityInfo.packageName
+                        + "/" + activityInfo.name + " in " + client.getClass().getName());
+            }
             if (BActivityThread.getAppConfig() == null) {
                 BlackBoxCore.getBActivityManager().restartProcess(activityInfo.packageName, activityInfo.processName, stubRecord.mUserId);
 
